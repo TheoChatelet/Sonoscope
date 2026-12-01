@@ -34,7 +34,7 @@ Interface de bureau Tkinter (pas de serveur web, pas de popup pare-feu/réseau p
 - Visualisation : forme d'onde, spectre FFT (zoom auto sur les pics), spectrogramme
 - Détection des fréquences dominantes
 - Comparaison à une référence ("neuf" vs "actuel") : écart de fréquence, superposition sur la FFT
-- Historique par produit : courbe de tendance de la fréquence dominante dans le temps, histogramme des fréquences détectées sur tous les tests
+- Historique par produit (arborescence DE / Type / Nom / Numéro) : courbe de tendance de la fréquence dominante dans le temps, histogramme des fréquences détectées sur les tests sélectionnés (ou tous les tests du produit si aucun n'est choisi) — utile pour comparer uniquement des tests faits à la suite plutôt que tout l'historique
 - Sauvegarde organisée par demande d'essai (voir ci-dessous)
 
 ## Organisation des enregistrements

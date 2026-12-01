@@ -665,10 +665,15 @@ class ProductsPage(ttk.Frame):
         body.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
         left = ttk.Frame(body)
-        columns = ("de", "type", "nom", "numero", "date", "specificite", "nb_tests")
-        headings = ("DE", "Type", "Nom", "Numéro", "Date", "Spécificité", "Tests")
-        widths = {"de": 40, "type": 50, "nom": 130, "numero": 70, "date": 90, "specificite": 160, "nb_tests": 50}
-        self.products_tree = ttk.Treeview(left, columns=columns, show="headings", height=18)
+        # Arborescence DE / Type / Nom / Numéro (dossiers imbriqués, comme sur le disque) plutôt
+        # qu'une table à plat : un même DE/Type/Nom regroupe souvent plusieurs numéros, répéter
+        # ces colonnes sur chaque ligne n'apportait rien de plus qu'un vrai dossier.
+        columns = ("date", "specificite", "nb_tests")
+        headings = ("Date", "Spécificité", "Tests")
+        widths = {"date": 90, "specificite": 160, "nb_tests": 50}
+        self.products_tree = ttk.Treeview(left, columns=columns, show="tree headings", height=18)
+        self.products_tree.heading("#0", text="DE / Type / Nom / Numéro")
+        self.products_tree.column("#0", width=200, anchor=tk.W)
         for col, label in zip(columns, headings, strict=True):
             self.products_tree.heading(col, text=label)
             self.products_tree.column(col, width=widths[col], anchor=tk.W)
@@ -688,12 +693,18 @@ class ProductsPage(ttk.Frame):
             self.tests_tree.heading(col, text=label)
             self.tests_tree.column(col, width=130, anchor=tk.CENTER)
         self.tests_tree.pack(side=tk.TOP, fill=tk.X)
+        # Sélection multiple (Ctrl/Shift+clic) : limite l'histogramme aux tests choisis, utile pour
+        # comparer uniquement les tests faits à la suite (même jour) plutôt que tout l'historique.
+        self.tests_tree.bind("<<TreeviewSelect>>", lambda _event: self._redraw_histogram())
 
         actions = ttk.Frame(right, padding=(0, 5))
         actions.pack(side=tk.TOP, fill=tk.X)
         ttk.Button(actions, text="Voir ce test", command=self._view_selected_test).pack(side=tk.LEFT, padx=(0, 5))
         ttk.Button(
             actions, text="Utiliser comme référence (page Faire un test)", command=self._use_selected_as_reference
+        ).pack(side=tk.LEFT, padx=(0, 15))
+        ttk.Label(
+            actions, text="(Ctrl/Shift+clic sur les tests ci-dessus pour limiter l'histogramme à la sélection)"
         ).pack(side=tk.LEFT)
 
         self.analysis_view = AudioAnalysisView(right)
@@ -765,26 +776,39 @@ class ProductsPage(ttk.Frame):
         query = self.filter_var.get().strip().lower()
         for row in self.products_tree.get_children():
             self.products_tree.delete(row)
+
+        # Les nœuds de regroupement (DE, DE/Type, DE/Type/Nom) sont créés à la volée, dans
+        # l'ordre où list_registered_products les fournit (déjà trié DE puis Type puis Nom puis
+        # Numéro). Leur iid est le chemin partiel ("26", "26/KT", "26/KT/OPM") : comme un produit
+        # réel a toujours 4 segments, il ne peut jamais entrer en collision avec un nœud groupe.
+        group_ids: dict[tuple[str, ...], str] = {}
+
+        def _ensure_group(path_parts: tuple[str, ...], label: str) -> str:
+            if path_parts in group_ids:
+                return group_ids[path_parts]
+            parent_iid = group_ids[path_parts[:-1]] if len(path_parts) > 1 else ""
+            iid = "/".join(path_parts)
+            self.products_tree.insert(parent_iid, tk.END, iid=iid, text=label, open=True, values=("", "", ""))
+            group_ids[path_parts] = iid
+            return iid
+
         for product in self._products:
-            haystack = " ".join(
-                [
-                    product.get("de", ""),
-                    product.get("nom", ""),
-                    product.get("numero", ""),
-                    product.get("specificite", ""),
-                ]
-            ).lower()
+            de = product.get("de", "")
+            type_test = product.get("type_test", "")
+            nom = product.get("nom", "")
+            numero = product.get("numero", "")
+            haystack = " ".join([de, nom, numero, product.get("specificite", "")]).lower()
             if query and query not in haystack:
                 continue
+            _ensure_group((de,), f"DE {de}")
+            _ensure_group((de, type_test), type_test)
+            nom_iid = _ensure_group((de, type_test, nom), nom)
             self.products_tree.insert(
-                "",
+                nom_iid,
                 tk.END,
                 iid=product["folder"],
+                text=numero,
                 values=(
-                    product.get("de", ""),
-                    product.get("type_test", ""),
-                    product.get("nom", ""),
-                    product.get("numero", ""),
                     product.get("date_produit", ""),
                     product.get("specificite", ""),
                     product.get("nb_tests", 0),
@@ -793,8 +817,8 @@ class ProductsPage(ttk.Frame):
 
     def _edit_selected_product(self):
         selection = self.products_tree.selection()
-        if not selection:
-            messagebox.showinfo("Produits", "Sélectionnez d'abord un produit dans la liste.")
+        if not selection or self.products_tree.get_children(selection[0]):
+            messagebox.showinfo("Produits", "Sélectionnez d'abord un produit (pas un dossier) dans la liste.")
             return
         self.app.pages[NewProductPage].start_edit(selection[0])
         self.app.show_page(NewProductPage)
@@ -805,7 +829,8 @@ class ProductsPage(ttk.Frame):
         self._records = []
 
         selection = self.products_tree.selection()
-        if selection:
+        # Un nœud de regroupement (DE/Type/Nom) a des enfants ; un produit réel n'en a pas.
+        if selection and not self.products_tree.get_children(selection[0]):
             folder_name = selection[0]
             self._records = audio_io.list_recordings(folder_name)
             for record in self._records:
@@ -844,27 +869,42 @@ class ProductsPage(ttk.Frame):
         self.fig_trend.tight_layout(pad=3)
         self.canvas_trend.draw()
 
+    def _selected_test_records(self):
+        """Tests choisis dans tests_tree, ou tous les tests du produit si aucun n'est sélectionné.
+
+        L'histogramme n'a de sens que pour des tests comparables (ex. faits à la suite le même
+        jour) : tout mélanger par défaut serait trompeur, d'où cette sélection manuelle plutôt
+        qu'un filtre automatique par date.
+        """
+        selection = self.tests_tree.selection()
+        if not selection:
+            return self._records
+        return [self._records[self.tests_tree.index(item)] for item in selection]
+
     def _redraw_histogram(self):
         self.ax_hist.clear()
         bin_width = max(self.hist_bin_var.get(), 1)
+        records = self._selected_test_records()
+        is_subset = bool(self.tests_tree.selection())
+        scope = f"{len(records)} test(s) sélectionné(s)" if is_subset else "tous les tests"
 
         if self.hist_mode_var.get() == "full":
-            self.ax_hist.set_title("Spectre cumulé (toutes fréquences, tous les tests)")
+            self.ax_hist.set_title(f"Spectre cumulé ({scope})")
             self.ax_hist.set_xlabel("Amplitude cumulée")
             self.ax_hist.set_ylabel("Fréquence (Hz)")
-            freqs, weights = self._collect_full_spectrum()
+            freqs, weights = self._collect_full_spectrum(records)
             empty_message = "Aucun test audio disponible"
         else:
-            self.ax_hist.set_title("Fréquences détectées (tous les pics, tous les tests)")
+            self.ax_hist.set_title(f"Fréquences détectées ({scope})")
             self.ax_hist.set_xlabel("Nombre d'occurrences")
             self.ax_hist.set_ylabel("Fréquence (Hz)")
-            # Tous les pics de tous les tests (pas seulement le pic dominant de chaque test) :
+            # Tous les pics des tests considérés (pas seulement le pic dominant de chaque test) :
             # le nombre de fois qu'une fréquence ressort, peu importe le nombre de tests ou si
             # elle était la plus forte de son test.
             freqs = np.array(
                 [
                     freq
-                    for record in self._records
+                    for record in records
                     for freq, _magnitude in (record.get("frequences_dominantes") or [])
                 ]
             )
@@ -908,13 +948,14 @@ class ProductsPage(ttk.Frame):
         self.fig_hist.tight_layout(pad=3)
         self.canvas_hist.draw()
 
-    def _collect_full_spectrum(self):
-        """Recharge chaque fichier .wav des tests affichés et renvoie (freqs, magnitudes) de
-        leurs FFT complètes concaténées - beaucoup plus de points que les ~5 pics sauvegardés
-        par test, donc plus lent, mais couvre tout le spectre, pas seulement ses sommets."""
+    def _collect_full_spectrum(self, records):
+        """Recharge chaque fichier .wav des tests passés en argument et renvoie (freqs,
+        magnitudes) de leurs FFT complètes concaténées - beaucoup plus de points que les ~5 pics
+        sauvegardés par test, donc plus lent, mais couvre tout le spectre, pas seulement ses
+        sommets."""
         all_freqs = []
         all_magnitudes = []
-        for record in self._records:
+        for record in records:
             path = record.get("path")
             if path is None:
                 continue
