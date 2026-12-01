@@ -788,7 +788,7 @@ class ProductsPage(ttk.Frame):
                 return group_ids[path_parts]
             parent_iid = group_ids[path_parts[:-1]] if len(path_parts) > 1 else ""
             iid = "/".join(path_parts)
-            self.products_tree.insert(parent_iid, tk.END, iid=iid, text=label, open=True, values=("", "", ""))
+            self.products_tree.insert(parent_iid, tk.END, iid=iid, text=label, open=False, values=("", "", ""))
             group_ids[path_parts] = iid
             return iid
 
