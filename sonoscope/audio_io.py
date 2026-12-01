@@ -187,14 +187,6 @@ def save_recording(
     return wav_path
 
 
-def list_products(base_dir: str = "data/recordings") -> list[str]:
-    """Renvoie les noms de produits pour lesquels des enregistrements existent."""
-    root = Path(base_dir)
-    if not root.is_dir():
-        return []
-    return sorted(p.name for p in root.iterdir() if p.is_dir())
-
-
 def list_recordings(folder_name: str, base_dir: str = "data/recordings") -> list[dict]:
     """Renvoie les enregistrements sauvegardés d'un produit (par nom de dossier), triés par date.
 

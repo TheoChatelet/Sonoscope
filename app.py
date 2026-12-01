@@ -26,6 +26,20 @@ def _format_timestamp(horodatage: str) -> str:
         return horodatage
 
 
+def _load_audio_or_warn(path) -> tuple[np.ndarray, int] | None:
+    """Charge un fichier audio, affiche un message d'erreur et renvoie None en cas d'échec.
+
+    Factorisé car un fichier audio peut être chargé depuis 4 endroits différents (import,
+    référence, lecture d'un test passé, utilisation d'un test comme référence) qui doivent
+    tous réagir pareil à un fichier manquant/corrompu plutôt que de planter l'application.
+    """
+    try:
+        return audio_io.load_audio_file(path)
+    except Exception as exc:  # noqa: BLE001 - erreur de lecture remontée telle quelle à l'utilisateur
+        messagebox.showerror("Erreur de lecture", str(exc))
+        return None
+
+
 class AudioAnalysisView(ttk.Frame):
     """Onglets Forme d'onde / Spectre FFT / Spectrogramme, réutilisés par plusieurs pages."""
 
@@ -482,13 +496,21 @@ class TestPage(ttk.Frame):
                 return
 
     def on_record(self):
-        self.record_btn.config(state=tk.DISABLED)
-        self.status_var.set(f"Enregistrement en cours ({self.duration_var.get()}s)...")
-        threading.Thread(target=self._record_worker, daemon=True).start()
-
-    def _record_worker(self):
         try:
-            data, sr = audio_io.record_from_mic(self.duration_var.get())
+            duration = self.duration_var.get()
+        except tk.TclError:
+            messagebox.showwarning("Durée invalide", "La durée doit être un nombre entier de secondes.")
+            return
+        self.record_btn.config(state=tk.DISABLED)
+        self.status_var.set(f"Enregistrement en cours ({duration}s)...")
+        threading.Thread(target=self._record_worker, args=(duration,), daemon=True).start()
+
+    def _record_worker(self, duration):
+        # `duration` est reçu en argument (capturé sur le thread principal dans on_record) plutôt
+        # que relu ici via self.duration_var.get() : les variables Tkinter ne sont pas garanties
+        # thread-safe en lecture depuis un thread autre que celui de la boucle graphique.
+        try:
+            data, sr = audio_io.record_from_mic(duration)
         except Exception as exc:  # noqa: BLE001 - erreur micro remontée telle quelle à l'utilisateur
             self.after(0, lambda exc=exc: self._on_record_error(exc))
             return
@@ -506,11 +528,10 @@ class TestPage(ttk.Frame):
         )
         if not path:
             return
-        try:
-            data, sr = audio_io.load_audio_file(path)
-        except Exception as exc:  # noqa: BLE001 - erreur de lecture remontée telle quelle à l'utilisateur
-            messagebox.showerror("Erreur d'import", str(exc))
+        result = _load_audio_or_warn(path)
+        if result is None:
             return
+        data, sr = result
         self._on_audio_ready(data, sr, f"Fichier chargé : {path}")
 
     def _on_audio_ready(self, data, sr, message):
@@ -528,11 +549,10 @@ class TestPage(ttk.Frame):
         )
         if not path:
             return
-        try:
-            data, sr = audio_io.load_audio_file(path)
-        except Exception as exc:  # noqa: BLE001 - erreur de lecture remontée telle quelle à l'utilisateur
-            messagebox.showerror("Erreur d'import", str(exc))
+        result = _load_audio_or_warn(path)
+        if result is None:
             return
+        data, sr = result
         self.load_as_reference(data, sr, f"Référence : {Path(path).name}")
 
     def load_as_reference(self, data, sr, label):
@@ -556,7 +576,10 @@ class TestPage(ttk.Frame):
             return
         import sounddevice as sd
 
-        sd.play(self.data, self.sample_rate)
+        try:
+            sd.play(self.data, self.sample_rate)
+        except Exception as exc:  # noqa: BLE001 - erreur de lecture audio remontée telle quelle à l'utilisateur
+            messagebox.showerror("Erreur de lecture audio", str(exc))
 
     def on_save(self):
         if self.data is None:
@@ -897,14 +920,20 @@ class ProductsPage(ttk.Frame):
         record = self._selected_test_record()
         if record is None:
             return
-        data, sr = audio_io.load_audio_file(str(record["path"]))
+        result = _load_audio_or_warn(str(record["path"]))
+        if result is None:
+            return
+        data, sr = result
         self.analysis_view.plot(data, sr)
 
     def _use_selected_as_reference(self):
         record = self._selected_test_record()
         if record is None:
             return
-        data, sr = audio_io.load_audio_file(str(record["path"]))
+        result = _load_audio_or_warn(str(record["path"]))
+        if result is None:
+            return
+        data, sr = result
         self.app.pages[TestPage].load_as_reference(data, sr, f"Référence : {record['path'].name}")
         self.app.show_page(TestPage)
 
