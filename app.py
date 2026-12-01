@@ -269,29 +269,35 @@ class NewProductPage(ttk.Frame):
         form = ttk.Frame(self, padding=(0, 30, 0, 0))
         form.pack(anchor=tk.W)
 
-        ttk.Label(form, text="Nom du produit :").grid(row=0, column=0, sticky=tk.W, pady=6)
-        self.nom_var = tk.StringVar()
-        self.nom_entry = ttk.Entry(form, textvariable=self.nom_var, width=40)
-        self.nom_entry.grid(row=0, column=1, pady=6, padx=(10, 0), sticky=tk.W)
+        # Ordre des champs = ordre de l'arborescence sur le disque (DE / Type / Nom / Numéro),
+        # pour que la page corresponde visuellement à l'endroit où tout sera rangé.
+        ttk.Label(form, text="N° DE (demande d'essai, 2 chiffres) :").grid(row=0, column=0, sticky=tk.W, pady=6)
+        self.de_var = tk.StringVar()
+        self.de_entry = ttk.Entry(form, textvariable=self.de_var, width=10)
+        self.de_entry.grid(row=0, column=1, pady=6, padx=(10, 0), sticky=tk.W)
 
         ttk.Label(form, text="Type :").grid(row=1, column=0, sticky=tk.W, pady=6)
         self.type_var = tk.StringVar()
-        ttk.Combobox(form, textvariable=self.type_var, values=["KT", "LT"], state="readonly", width=10).grid(
-            row=1, column=1, pady=6, padx=(10, 0), sticky=tk.W
-        )
+        self.type_combo = ttk.Combobox(form, textvariable=self.type_var, values=["KT", "LT"], state="readonly", width=10)
+        self.type_combo.grid(row=1, column=1, pady=6, padx=(10, 0), sticky=tk.W)
 
-        ttk.Label(form, text="Numéro (4 chiffres) :").grid(row=2, column=0, sticky=tk.W, pady=6)
+        ttk.Label(form, text="Nom du produit :").grid(row=2, column=0, sticky=tk.W, pady=6)
+        self.nom_var = tk.StringVar()
+        self.nom_entry = ttk.Entry(form, textvariable=self.nom_var, width=40)
+        self.nom_entry.grid(row=2, column=1, pady=6, padx=(10, 0), sticky=tk.W)
+
+        ttk.Label(form, text="Numéro (4 chiffres) :").grid(row=3, column=0, sticky=tk.W, pady=6)
         self.numero_var = tk.StringVar()
         self.numero_entry = ttk.Entry(form, textvariable=self.numero_var, width=10)
-        self.numero_entry.grid(row=2, column=1, pady=6, padx=(10, 0), sticky=tk.W)
+        self.numero_entry.grid(row=3, column=1, pady=6, padx=(10, 0), sticky=tk.W)
 
-        ttk.Label(form, text="Date (JJ/MM/AAAA) :").grid(row=3, column=0, sticky=tk.W, pady=6)
+        ttk.Label(form, text="Date (JJ/MM/AAAA) :").grid(row=4, column=0, sticky=tk.W, pady=6)
         self.date_var = tk.StringVar()
-        ttk.Entry(form, textvariable=self.date_var, width=12).grid(row=3, column=1, pady=6, padx=(10, 0), sticky=tk.W)
+        ttk.Entry(form, textvariable=self.date_var, width=12).grid(row=4, column=1, pady=6, padx=(10, 0), sticky=tk.W)
 
-        ttk.Label(form, text="Spécificité :").grid(row=4, column=0, sticky=tk.NW, pady=6)
+        ttk.Label(form, text="Spécificité :").grid(row=5, column=0, sticky=tk.NW, pady=6)
         self.specificite_text = tk.Text(form, width=40, height=6)
-        self.specificite_text.grid(row=4, column=1, pady=6, padx=(10, 0))
+        self.specificite_text.grid(row=5, column=1, pady=6, padx=(10, 0))
 
         self.save_btn = ttk.Button(self, text="Enregistrer le produit", command=self.on_save)
         self.save_btn.pack(anchor=tk.W, pady=(20, 5))
@@ -318,9 +324,12 @@ class NewProductPage(ttk.Frame):
         return datetime.now().strftime("%d/%m/%Y")  # noqa: DTZ005 - date locale, champ pré-rempli mais éditable
 
     def _reset_form(self):
+        self.de_entry.config(state=tk.NORMAL)
+        self.de_var.set("")
+        self.type_combo.config(state="readonly")
+        self.type_var.set("")
         self.nom_entry.config(state=tk.NORMAL)
         self.nom_var.set("")
-        self.type_var.set("")
         self.numero_entry.config(state=tk.NORMAL)
         self.numero_var.set("")
         self.date_var.set(self._today())
@@ -333,9 +342,14 @@ class NewProductPage(ttk.Frame):
 
     def _load_for_edit(self, folder_name):
         product = audio_io.get_product(folder_name) or {"nom": folder_name}
+        # DE, Type, Nom et Numéro définissent l'emplacement du produit sur le disque : verrouillés
+        # une fois créés, pour ne pas avoir à déplacer tout son dossier de tests lors d'une édition.
+        self.de_var.set(product.get("de", ""))
+        self.de_entry.config(state="disabled")
+        self.type_var.set(product.get("type_test", ""))
+        self.type_combo.config(state="disabled")
         self.nom_var.set(product.get("nom", folder_name))
         self.nom_entry.config(state="disabled")
-        self.type_var.set(product.get("type_test", ""))
         self.numero_var.set(product.get("numero", ""))
         self.numero_entry.config(state="disabled")
         self.date_var.set(product.get("date_produit") or self._today())
@@ -348,6 +362,14 @@ class NewProductPage(ttk.Frame):
         self.save_btn.config(text="Enregistrer les modifications")
 
     def on_save(self):
+        de = self.de_var.get().strip()
+        if not re.fullmatch(r"\d{2}", de):
+            messagebox.showwarning("Produit", "Le n° de DE est obligatoire et doit comporter exactement 2 chiffres.")
+            return
+        type_test = self.type_var.get()
+        if not type_test:
+            messagebox.showwarning("Produit", "Sélectionnez un type (KT ou LT).")
+            return
         nom = self.nom_var.get().strip()
         if not nom:
             messagebox.showwarning("Produit", "Le nom du produit est obligatoire.")
@@ -355,10 +377,6 @@ class NewProductPage(ttk.Frame):
         numero = self.numero_var.get().strip()
         if not re.fullmatch(r"\d{4}", numero):
             messagebox.showwarning("Produit", "Le numéro est obligatoire et doit comporter exactement 4 chiffres.")
-            return
-        type_test = self.type_var.get()
-        if not type_test:
-            messagebox.showwarning("Produit", "Sélectionnez un type (KT ou LT).")
             return
         date_produit = self.date_var.get().strip()
         if date_produit:
@@ -370,19 +388,17 @@ class NewProductPage(ttk.Frame):
         specificite = self.specificite_text.get("1.0", tk.END).strip()
 
         if self.editing_folder:
-            audio_io.update_product(self.editing_folder, numero, specificite, type_test, date_produit)
+            audio_io.update_product(self.editing_folder, specificite, date_produit)
             self._last_folder = self.editing_folder
             self.status_var.set(f"Produit « {nom} » mis à jour.")
         else:
-            if audio_io.product_exists(nom, numero):
+            if audio_io.product_exists(de, type_test, nom, numero):
                 messagebox.showwarning(
                     "Produit",
-                    f"Un produit « {nom} » avec le numéro {numero} existe déjà.\n"
-                    "Un même nom peut être réutilisé, mais pas avec le même numéro.",
+                    f"Un produit « {nom} » (DE {de}, {type_test}, n° {numero}) existe déjà.",
                 )
                 return
-            folder = audio_io.register_product(nom, numero, specificite, type_test, date_produit)
-            self._last_folder = folder.name
+            self._last_folder = audio_io.register_product(de, nom, numero, specificite, type_test, date_produit)
             self.status_var.set(f"Produit « {nom} » enregistré.")
 
         self.test_btn.config(state=tk.NORMAL)
@@ -640,7 +656,7 @@ class ProductsPage(ttk.Frame):
 
         filter_row = ttk.Frame(self, padding=(0, 10))
         filter_row.pack(side=tk.TOP, fill=tk.X)
-        ttk.Label(filter_row, text="Filtrer (nom, numéro, spécificité) :").pack(side=tk.LEFT)
+        ttk.Label(filter_row, text="Filtrer (DE, nom, numéro, spécificité) :").pack(side=tk.LEFT)
         self.filter_var = tk.StringVar()
         self.filter_var.trace_add("write", lambda *_args: self._refresh_products_list())
         ttk.Entry(filter_row, textvariable=self.filter_var, width=30).pack(side=tk.LEFT, padx=(5, 0))
@@ -649,9 +665,9 @@ class ProductsPage(ttk.Frame):
         body.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
 
         left = ttk.Frame(body)
-        columns = ("nom", "type", "numero", "date", "specificite", "nb_tests")
-        headings = ("Nom", "Type", "Numéro", "Date", "Spécificité", "Tests")
-        widths = {"nom": 130, "type": 50, "numero": 70, "date": 90, "specificite": 160, "nb_tests": 50}
+        columns = ("de", "type", "nom", "numero", "date", "specificite", "nb_tests")
+        headings = ("DE", "Type", "Nom", "Numéro", "Date", "Spécificité", "Tests")
+        widths = {"de": 40, "type": 50, "nom": 130, "numero": 70, "date": 90, "specificite": 160, "nb_tests": 50}
         self.products_tree = ttk.Treeview(left, columns=columns, show="headings", height=18)
         for col, label in zip(columns, headings, strict=True):
             self.products_tree.heading(col, text=label)
@@ -751,7 +767,12 @@ class ProductsPage(ttk.Frame):
             self.products_tree.delete(row)
         for product in self._products:
             haystack = " ".join(
-                [product.get("nom", ""), product.get("numero", ""), product.get("specificite", "")]
+                [
+                    product.get("de", ""),
+                    product.get("nom", ""),
+                    product.get("numero", ""),
+                    product.get("specificite", ""),
+                ]
             ).lower()
             if query and query not in haystack:
                 continue
@@ -760,8 +781,9 @@ class ProductsPage(ttk.Frame):
                 tk.END,
                 iid=product["folder"],
                 values=(
-                    product.get("nom", ""),
+                    product.get("de", ""),
                     product.get("type_test", ""),
+                    product.get("nom", ""),
                     product.get("numero", ""),
                     product.get("date_produit", ""),
                     product.get("specificite", ""),

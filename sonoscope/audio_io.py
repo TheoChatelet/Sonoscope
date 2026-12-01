@@ -39,40 +39,45 @@ def _safe_folder_name(name: str) -> str:
     return "".join(c if c.isalnum() or c in "-_" else "_" for c in name.strip()) or "produit"
 
 
-def _product_folder_name(nom: str, numero: str) -> str:
-    """Le dossier d'un produit est dérivé de nom + numéro : deux produits peuvent partager un nom
-    tant que leur numéro diffère, sans se marcher dessus."""
-    key = f"{nom}_{numero}" if numero else nom
-    return _safe_folder_name(key)
-
-
-def product_exists(nom: str, numero: str, base_dir: str = "data/recordings") -> bool:
-    """Vrai si un produit avec ce nom (insensible à la casse) et ce numéro exact est déjà enregistré."""
-    nom_norm = nom.strip().lower()
-    numero_norm = numero.strip()
-    return any(
-        product.get("nom", "").strip().lower() == nom_norm and product.get("numero", "").strip() == numero_norm
-        for product in list_registered_products(base_dir)
+def _product_relative_path(de: str, type_test: str, nom: str, numero: str) -> Path:
+    """Chemin relatif d'un produit dans l'arborescence : DE (n° de demande d'essai) / Type (KT ou
+    LT) / Nom / Numéro. Un même DE regroupe en général de nombreux produits (toutes les demandes
+    d'essai d'une même année), d'où ces 4 niveaux plutôt qu'un seul dossier par produit."""
+    return (
+        Path(_safe_folder_name(de))
+        / _safe_folder_name(type_test)
+        / _safe_folder_name(nom)
+        / _safe_folder_name(numero)
     )
 
 
+def product_exists(de: str, type_test: str, nom: str, numero: str, base_dir: str = "data/recordings") -> bool:
+    """Vrai si un produit existe déjà à cet emplacement exact (DE / Type / Nom / Numéro)."""
+    folder = Path(base_dir) / _product_relative_path(de, type_test, nom, numero)
+    return (folder / "product.json").is_file()
+
+
 def register_product(
+    de: str,
     nom: str,
     numero: str = "",
     specificite: str = "",
     type_test: str = "",
     date_produit: str = "",
     base_dir: str = "data/recordings",
-) -> Path:
-    """Enregistre un nouveau produit (identifié par nom + numéro) et renvoie son dossier.
+) -> str:
+    """Enregistre un nouveau produit et renvoie son identifiant relatif (DE/Type/Nom/Numéro),
+    utilisé comme clé par toutes les autres fonctions de ce module (`folder_name`).
 
-    Écrase les informations existantes si le couple nom+numéro (et donc le dossier) existe déjà :
-    utilisez update_product() pour modifier un produit sans perdre ses infos, et product_exists()
-    pour vérifier l'absence de doublon avant d'appeler cette fonction.
+    Écrase les informations existantes si cet emplacement existe déjà : utilisez update_product()
+    pour modifier un produit sans perdre ses infos, et product_exists() pour vérifier l'absence de
+    doublon avant d'appeler cette fonction.
     """
-    folder = Path(base_dir) / _product_folder_name(nom, numero)
+    relative = _product_relative_path(de, type_test, nom, numero)
+    folder = Path(base_dir) / relative
     folder.mkdir(parents=True, exist_ok=True)
     metadata = {
+        "de": de.strip(),
         "nom": nom.strip(),
         "numero": numero.strip(),
         "specificite": specificite.strip(),
@@ -81,11 +86,11 @@ def register_product(
         "date_creation": datetime.now().strftime("%Y-%m-%d %H:%M"),  # noqa: DTZ005 - horodatage local d'affichage
     }
     (folder / "product.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-    return folder
+    return relative.as_posix()
 
 
 def get_product(folder_name: str, base_dir: str = "data/recordings") -> dict | None:
-    """Charge les métadonnées d'un produit enregistré à partir de son nom de dossier."""
+    """Charge les métadonnées d'un produit enregistré à partir de son identifiant relatif."""
     product_path = Path(base_dir) / folder_name / "product.json"
     if not product_path.is_file():
         return None
@@ -96,13 +101,15 @@ def get_product(folder_name: str, base_dir: str = "data/recordings") -> dict | N
 
 def update_product(
     folder_name: str,
-    numero: str = "",
     specificite: str = "",
-    type_test: str = "",
     date_produit: str = "",
     base_dir: str = "data/recordings",
-) -> Path:
-    """Met à jour les infos d'un produit déjà enregistré. Le nom et le dossier ne changent pas."""
+) -> str:
+    """Met à jour les infos modifiables d'un produit déjà enregistré (spécificité, date).
+
+    DE, Type, Nom et Numéro définissent son emplacement sur le disque : ils ne sont plus
+    modifiables une fois le produit créé (il faudrait sinon déplacer tout son dossier de tests).
+    """
     folder = Path(base_dir) / folder_name
     if not folder.is_dir():
         msg = f"Produit introuvable : {folder_name}"
@@ -110,44 +117,34 @@ def update_product(
 
     existing = get_product(folder_name, base_dir) or {}
     metadata = {
+        "de": existing.get("de", ""),
         "nom": existing.get("nom", folder_name),
-        "numero": numero.strip(),
+        "numero": existing.get("numero", ""),
         "specificite": specificite.strip(),
-        "type_test": type_test,
+        "type_test": existing.get("type_test", ""),
         "date_produit": date_produit.strip(),
         "date_creation": existing.get("date_creation", ""),
     }
     (folder / "product.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-    return folder
+    return folder_name
 
 
 def list_registered_products(base_dir: str = "data/recordings") -> list[dict]:
-    """Renvoie les produits enregistrés (avec leur nombre de tests).
+    """Renvoie les produits enregistrés (avec leur nombre de tests), triés par DE puis Type puis
+    Nom puis Numéro (ordre de l'arborescence sur le disque).
 
-    Un dossier sans product.json (créé avant l'ajout de cette fonctionnalité) est tout de même
-    listé, avec son nom de dossier en guise de nom et des champs numéro/spécificité vides.
+    Un produit sans product.json à l'un des 4 niveaux (DE/Type/Nom/Numéro) n'est pas listé — voir
+    migrer_arborescence.py pour convertir d'anciens enregistrements vers cette structure.
     """
     root = Path(base_dir)
     if not root.is_dir():
         return []
 
     products = []
-    for folder in sorted(root.iterdir()):
-        if not folder.is_dir():
-            continue
-        product_path = folder / "product.json"
-        if product_path.is_file():
-            metadata = json.loads(product_path.read_text(encoding="utf-8"))
-        else:
-            metadata = {
-                "nom": folder.name,
-                "numero": "",
-                "specificite": "",
-                "type_test": "",
-                "date_produit": "",
-                "date_creation": "",
-            }
-        metadata["folder"] = folder.name
+    for product_path in sorted(root.glob("*/*/*/*/product.json")):
+        folder = product_path.parent
+        metadata = json.loads(product_path.read_text(encoding="utf-8"))
+        metadata["folder"] = folder.relative_to(root).as_posix()
         metadata["nb_tests"] = sum(1 for _ in folder.glob("*.wav"))
         products.append(metadata)
     return products
@@ -162,11 +159,10 @@ def save_recording(
     remarques: str = "",
     dominant_frequencies: list[tuple[float, float]] | None = None,
 ) -> Path:
-    """Sauvegarde un enregistrement (.wav) et ses métadonnées (.json) sous data/recordings/<produit>/<horodatage>.*.
+    """Sauvegarde un enregistrement (.wav) et ses métadonnées (.json) sous <produit>/<horodatage>.*.
 
-    `folder_name` est le nom de dossier du produit (celui renvoyé par register_product ou trouvé
-    dans list_registered_products), pas forcément son nom affiché : plusieurs produits peuvent
-    partager un nom tant que leur numéro diffère.
+    `folder_name` est l'identifiant relatif du produit (DE/Type/Nom/Numéro, celui renvoyé par
+    register_product ou trouvé dans list_registered_products), pas son nom affiché.
     """
     folder = Path(base_dir) / folder_name
     folder.mkdir(parents=True, exist_ok=True)
@@ -188,7 +184,7 @@ def save_recording(
 
 
 def list_recordings(folder_name: str, base_dir: str = "data/recordings") -> list[dict]:
-    """Renvoie les enregistrements sauvegardés d'un produit (par nom de dossier), triés par date.
+    """Renvoie les enregistrements sauvegardés d'un produit (par identifiant relatif), triés par date.
 
     Chaque enregistrement contient au minimum : path, horodatage, cas, remarques, duree_sec,
     sample_rate, frequences_dominantes. Les .wav sauvegardés avant l'ajout des métadonnées (pas
