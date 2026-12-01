@@ -31,12 +31,24 @@ Interface de bureau Tkinter (pas de serveur web, pas de popup pare-feu/réseau p
 ## Fonctionnalités (v1)
 
 - Enregistrement depuis le micro ou import d'un fichier audio (wav, flac, ogg, mp3)
-- Visualisation : forme d'onde, spectre FFT, spectrogramme
+- Visualisation : forme d'onde, spectre FFT (zoom auto sur les pics), spectrogramme
 - Détection des fréquences dominantes
-- Sauvegarde des enregistrements par produit (`data/recordings/<produit>/<horodatage>.wav`), en vue d'un suivi dans le temps
+- Comparaison à une référence ("neuf" vs "actuel") : écart de fréquence, superposition sur la FFT
+- Historique par produit : courbe de tendance de la fréquence dominante dans le temps, histogramme des fréquences détectées sur tous les tests
+- Sauvegarde organisée par demande d'essai (voir ci-dessous)
+
+## Organisation des enregistrements
+
+Chaque produit est rangé sous `data/recordings/<DE>/<Type>/<Nom>/<Numéro>/` :
+
+- **DE** : numéro de demande d'essai (2 chiffres, en général l'année : "26" pour 2026)
+- **Type** : KT ou LT
+- **Nom** et **Numéro** (4 chiffres) : identifient le produit au sein de ce DE/Type
+
+Ces 4 informations définissent l'emplacement du produit sur le disque et ne sont plus modifiables une fois le produit créé (seules la spécificité et la date le sont, via "Modifier ce produit").
+
+Si tu as des enregistrements faits avant l'ajout du DE (rangés directement sous `data/recordings/<nom>_<numéro>/`), lance `python migrer_arborescence.py` une fois pour les basculer automatiquement vers cette structure (par défaut sous DE 26 — modifiable en tête du script).
 
 ## Pistes pour la suite
 
-- Comparaison automatique entre un enregistrement "neuf" et un enregistrement "actuel" (écart de fréquence)
-- Historique et suivi de la dérive fréquentielle d'un produit dans le temps
 - Détection d'anomalie automatique (alerte sur bruit aigu hors plage normale)
